@@ -8,8 +8,8 @@ import streamlit as st
 
 
 st.set_page_config(
-    page_title="CV Interactive Lab",
-    page_icon="CV",
+    page_title="计算机视觉交互实验平台",
+    page_icon="图像",
     layout="wide",
 )
 
@@ -40,6 +40,31 @@ def inject_style() -> None:
                 padding: 0.8rem 1rem;
                 background: rgba(20, 29, 52, 0.45);
             }
+            [data-testid="stFileUploaderDropzoneInstructions"] span {
+                display: none;
+            }
+            [data-testid="stFileUploaderDropzoneInstructions"]::before {
+                content: "将图像拖放到这里";
+                display: block;
+                font-weight: 600;
+            }
+            [data-testid="stFileUploaderDropzoneInstructions"] small {
+                display: none;
+            }
+            [data-testid="stFileUploaderDropzoneInstructions"]::after {
+                content: "支持常见图像格式，单个文件大小受系统设置限制。";
+                display: block;
+                color: rgba(250, 250, 250, 0.65);
+                font-size: 0.82rem;
+                margin-top: 0.2rem;
+            }
+            [data-testid="stFileUploaderDropzone"] button p {
+                font-size: 0;
+            }
+            [data-testid="stFileUploaderDropzone"] button p::after {
+                content: "浏览文件";
+                font-size: 0.875rem;
+            }
         </style>
         """,
         unsafe_allow_html=True,
@@ -50,7 +75,7 @@ def file_to_bgr(file_bytes: bytes) -> np.ndarray:
     arr = np.frombuffer(file_bytes, dtype=np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
-        raise ValueError("Failed to decode image. Please upload a valid image file.")
+        raise ValueError("图像解码失败，请上传有效的图像文件。")
     return img
 
 
@@ -258,7 +283,7 @@ def cached_matching_pipeline(
     }
 
     if des_a is None or des_b is None:
-        result["error"] = "No valid descriptors in at least one image."
+        result["error"] = "至少有一张图像没有检测到有效描述子。"
         return result
 
     matcher = get_matcher(use_flann=use_flann)
@@ -277,14 +302,14 @@ def cached_matching_pipeline(
     )
 
     if len(good_matches) < 4:
-        result["error"] = "Fewer than 4 matches after ratio test."
+        result["error"] = "比值检验后的匹配点少于 4 个。"
         return result
 
     pts_a = np.float32([kp_a[m.queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
     pts_b = np.float32([kp_b[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
     H, mask = cv2.findHomography(pts_a, pts_b, cv2.RANSAC, ransac_thresh)
     if H is None or mask is None:
-        result["error"] = "RANSAC failed to estimate a stable homography."
+        result["error"] = "随机采样一致性算法未能估计出稳定的单应性矩阵。"
         return result
 
     inlier_mask = mask.ravel().astype(bool)
@@ -388,7 +413,7 @@ def cached_panorama_pipeline(
     use_flann: bool,
 ) -> dict[str, Any]:
     if len(image_bytes_list) < 2:
-        return {"error": "At least two images are required."}
+        return {"error": "至少需要上传两张图像。"}
 
     images = [file_to_bgr(b) for b in image_bytes_list]
     grays = [cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) for img in images]
@@ -403,7 +428,7 @@ def cached_panorama_pipeline(
         kp_cur, des_cur = features[i]
 
         if des_prev is None or des_cur is None:
-            return {"error": f"Descriptors missing for image pair {i} and {i + 1}."}
+            return {"error": f"第 {i} 张与第 {i + 1} 张图像之间缺少描述子。"}
 
         matcher = get_matcher(use_flann=use_flann)
         good_matches, knn_pairs = ratio_test_knn(matcher, des_cur, des_prev, ratio)
@@ -411,8 +436,8 @@ def cached_panorama_pipeline(
         if len(good_matches) < max(4, min_matches):
             return {
                 "error": (
-                    f"Not enough valid matches for pair {i} -> {i + 1} "
-                    f"({len(good_matches)} found)."
+                    f"第 {i} 张到第 {i + 1} 张图像的有效匹配点不足"
+                    f"（当前找到 {len(good_matches)} 个）。"
                 )
             }
 
@@ -420,21 +445,21 @@ def cached_panorama_pipeline(
         dst = np.float32([kp_prev[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
         H, mask = cv2.findHomography(src, dst, cv2.RANSAC, ransac_thresh)
         if H is None or mask is None:
-            return {"error": f"RANSAC failed for pair {i} -> {i + 1}."}
+            return {"error": f"第 {i} 张到第 {i + 1} 张图像的随机采样一致性估计失败。"}
 
         inlier_count = int(mask.sum())
         if inlier_count < 4:
-            return {"error": f"Insufficient inliers for pair {i} -> {i + 1}: {inlier_count}."}
+            return {"error": f"第 {i} 张到第 {i + 1} 张图像的内点不足：{inlier_count} 个。"}
 
         homographies.append(homographies[-1] @ H)
         pair_stats.append(
             {
-                "pair": f"{i} -> {i + 1}",
-                "kp_prev": len(kp_prev),
-                "kp_cur": len(kp_cur),
-                "knn_pairs": knn_pairs,
-                "ratio_pass": len(good_matches),
-                "inliers": inlier_count,
+                "图像对": f"{i} -> {i + 1}",
+                "前一张关键点数": len(kp_prev),
+                "当前张关键点数": len(kp_cur),
+                "近邻匹配对数": knn_pairs,
+                "通过比值检验数": len(good_matches),
+                "随机采样一致性内点数": inlier_count,
             }
         )
 
@@ -449,111 +474,111 @@ def cached_panorama_pipeline(
 
 
 def canny_module() -> None:
-    st.subheader("1) Canny Edge Detection and NMS Comparison")
-    st.caption("Left: Sobel magnitude before NMS. Right: thin edge map after NMS and hysteresis.")
+    st.subheader("1）坎尼边缘检测与非极大值抑制对比")
+    st.caption("左侧：非极大值抑制前的索贝尔梯度幅值；右侧：非极大值抑制与滞后阈值处理后的细化边缘图。")
 
     uploaded = st.file_uploader(
-        "Upload one image",
+        "上传一张图像",
         type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
         key="mod_canny_file",
     )
     c1, c2 = st.columns(2)
     with c1:
-        low = st.slider("Low Threshold", 0, 255, 50, 1, key="mod_canny_low")
+        low = st.slider("低阈值", 0, 255, 50, 1, key="mod_canny_low")
     with c2:
-        high = st.slider("High Threshold", 0, 255, 150, 1, key="mod_canny_high")
+        high = st.slider("高阈值", 0, 255, 150, 1, key="mod_canny_high")
 
     if high <= low:
-        st.warning("High threshold must be larger than low threshold.")
+        st.warning("高阈值必须大于低阈值。")
         return
 
     if uploaded is None:
-        st.info("Please upload an image first.")
+        st.info("请先上传一张图像。")
         return
 
-    with st.spinner("Computing Sobel, NMS, and hysteresis thresholding..."):
+    with st.spinner("正在计算索贝尔梯度、非极大值抑制和滞后阈值处理..."):
         mag, edges = cached_canny_nms(uploaded.getvalue(), low, high)
 
     left, right = st.columns(2)
     with left:
-        st.image(mag, clamp=True, channels="GRAY", caption="Pre-NMS Sobel Gradient Magnitude")
+        st.image(mag, clamp=True, channels="GRAY", caption="非极大值抑制前的索贝尔梯度幅值")
     with right:
-        st.image(edges, clamp=True, channels="GRAY", caption="Post-NMS Single-Pixel Edge Map")
+        st.image(edges, clamp=True, channels="GRAY", caption="非极大值抑制后的单像素边缘图")
 
 
 def feature_module() -> None:
-    st.subheader("2) Feature Detection Comparison (Harris vs SIFT)")
+    st.subheader("2）特征检测对比（哈里斯角点与尺度不变特征变换）")
 
     uploaded = st.file_uploader(
-        "Upload one image",
+        "上传一张图像",
         type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
         key="mod_feature_file",
     )
-    method = st.selectbox("Method", ["Harris", "SIFT"], key="mod_feature_method")
+    method = st.selectbox("检测方法", ["哈里斯角点", "尺度不变特征变换"], key="mod_feature_method")
 
     if uploaded is None:
-        st.info("Please upload an image first.")
+        st.info("请先上传一张图像。")
         return
 
     file_bytes = uploaded.getvalue()
 
-    if method == "Harris":
+    if method == "哈里斯角点":
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            block_size = st.slider("blockSize", 2, 8, 2, 1)
+            block_size = st.slider("邻域窗口大小", 2, 8, 2, 1)
         with c2:
-            ksize = st.select_slider("ksize", options=[3, 5, 7], value=3)
+            ksize = st.select_slider("索贝尔核大小", options=[3, 5, 7], value=3)
         with c3:
-            k = st.slider("k", 0.02, 0.10, 0.04, 0.005)
+            k = st.slider("哈里斯响应系数", 0.02, 0.10, 0.04, 0.005)
         with c4:
-            response_ratio = st.slider("Response Threshold Ratio", 0.001, 0.200, 0.010, 0.001)
+            response_ratio = st.slider("响应阈值比例", 0.001, 0.200, 0.010, 0.001)
 
-        with st.spinner("Running Harris corner detection..."):
+        with st.spinner("正在运行哈里斯角点检测..."):
             vis, count = cached_harris(file_bytes, block_size, ksize, k, response_ratio)
-        st.image(bgr_to_rgb(vis), caption=f"Harris Corners (red filled circles) | Count: {count}")
+        st.image(bgr_to_rgb(vis), caption=f"哈里斯角点（红色实心圆）| 数量：{count}")
         return
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        nfeatures = st.slider("nfeatures", 100, 5000, 1200, 50)
+        nfeatures = st.slider("最大特征点数", 100, 5000, 1200, 50)
     with c2:
-        contrast_threshold = st.slider("contrastThreshold", 0.01, 0.10, 0.04, 0.005)
+        contrast_threshold = st.slider("对比度阈值", 0.01, 0.10, 0.04, 0.005)
     with c3:
-        edge_threshold = st.slider("edgeThreshold", 5.0, 30.0, 10.0, 0.5)
+        edge_threshold = st.slider("边缘阈值", 5.0, 30.0, 10.0, 0.5)
 
-    with st.spinner("Extracting SIFT keypoints with rich visualization..."):
+    with st.spinner("正在提取并可视化尺度不变特征变换关键点..."):
         vis, count = cached_sift_points(file_bytes, nfeatures, contrast_threshold, edge_threshold)
     st.image(
         bgr_to_rgb(vis),
-        caption=f"SIFT Keypoints (DRAW_RICH_KEYPOINTS) | Count: {count}",
+        caption=f"尺度不变特征变换关键点（丰富样式绘制）| 数量：{count}",
     )
 
 
 def matching_module() -> None:
-    st.subheader("3) Image Matching and RANSAC Pipeline Visualization")
+    st.subheader("3）图像匹配与随机采样一致性流程可视化")
 
     col_a, col_b = st.columns(2)
     with col_a:
         file_a = st.file_uploader(
-            "Upload Image A",
+            "上传图像甲",
             type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
             key="mod_match_a",
         )
     with col_b:
         file_b = st.file_uploader(
-            "Upload Image B",
+            "上传图像乙",
             type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
             key="mod_match_b",
         )
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        nfeatures = st.slider("nfeatures", 200, 5000, 1500, 50, key="mod_match_nfeatures")
+        nfeatures = st.slider("最大特征点数", 200, 5000, 1500, 50, key="mod_match_nfeatures")
     with c2:
-        ratio = st.slider("Lowe Ratio", 0.50, 0.95, 0.75, 0.01, key="mod_match_ratio")
+        ratio = st.slider("洛氏比值阈值", 0.50, 0.95, 0.75, 0.01, key="mod_match_ratio")
     with c3:
         ransac_thresh = st.slider(
-            "RANSAC Reproj Threshold",
+            "随机采样一致性重投影阈值",
             1.0,
             10.0,
             4.0,
@@ -561,57 +586,57 @@ def matching_module() -> None:
             key="mod_match_ransac",
         )
     with c4:
-        matcher_name = st.selectbox("Matcher", ["FLANN", "BFMatcher"], key="mod_match_matcher")
+        matcher_name = st.selectbox("匹配器", ["快速近似最近邻匹配器", "暴力匹配器"], key="mod_match_matcher")
 
     if file_a is None or file_b is None:
-        st.info("Please upload both images.")
+        st.info("请上传两张图像。")
         return
 
-    with st.spinner("Running SIFT, KNN matching, ratio test, and RANSAC..."):
+    with st.spinner("正在运行尺度不变特征变换、近邻匹配、比值检验和随机采样一致性..."):
         result = cached_matching_pipeline(
             file_a.getvalue(),
             file_b.getvalue(),
             nfeatures=nfeatures,
             ratio=ratio,
             ransac_thresh=ransac_thresh,
-            use_flann=(matcher_name == "FLANN"),
+            use_flann=(matcher_name == "快速近似最近邻匹配器"),
         )
 
     metric_cols = st.columns(5)
-    metric_cols[0].metric("KP-A", result["kp_a"])
-    metric_cols[1].metric("KP-B", result["kp_b"])
-    metric_cols[2].metric("KNN Pairs", result["knn_pairs"])
-    metric_cols[3].metric("Ratio Pass", result["good_matches"])
-    metric_cols[4].metric("RANSAC Inliers", result["inliers"])
+    metric_cols[0].metric("图像甲关键点数", result["kp_a"])
+    metric_cols[1].metric("图像乙关键点数", result["kp_b"])
+    metric_cols[2].metric("近邻匹配对数", result["knn_pairs"])
+    metric_cols[3].metric("通过比值检验数", result["good_matches"])
+    metric_cols[4].metric("随机采样一致性内点数", result["inliers"])
 
-    tabs = st.tabs(["Step 1: Keypoints", "Step 2: Initial Matches", "Step 3: RANSAC Inliers"])
+    tabs = st.tabs(["步骤 1：关键点", "步骤 2：初始匹配", "步骤 3：随机采样一致性内点"])
     with tabs[0]:
         lcol, rcol = st.columns(2)
-        lcol.image(bgr_to_rgb(result["keypoint_vis_a"]), caption="Image A Keypoints")
-        rcol.image(bgr_to_rgb(result["keypoint_vis_b"]), caption="Image B Keypoints")
+        lcol.image(bgr_to_rgb(result["keypoint_vis_a"]), caption="图像甲的关键点")
+        rcol.image(bgr_to_rgb(result["keypoint_vis_b"]), caption="图像乙的关键点")
     with tabs[1]:
         if result["initial_vis"] is not None:
-            st.image(bgr_to_rgb(result["initial_vis"]), caption="Initial Matches (after Ratio Test)")
+            st.image(bgr_to_rgb(result["initial_vis"]), caption="初始匹配结果（通过比值检验后）")
     with tabs[2]:
         if result["inlier_vis"] is not None:
-            st.image(bgr_to_rgb(result["inlier_vis"]), caption="RANSAC Inlier Matches")
+            st.image(bgr_to_rgb(result["inlier_vis"]), caption="随机采样一致性内点匹配结果")
         else:
-            st.warning("No valid inlier visualization under current parameters.")
+            st.warning("当前参数下没有可视化的有效内点匹配结果。")
 
     if result["error"]:
         st.error(result["error"])
 
     if result["homography"] is not None:
-        st.caption("Estimated Homography Matrix")
+        st.caption("估计得到的单应性矩阵")
         st.code(np.array2string(result["homography"], precision=4, suppress_small=True))
 
 
 def panorama_module() -> None:
-    st.subheader("4) Multi-Image Panorama and Blending Comparison")
-    st.caption("Upload overlapping images of the same scene. Stitching is done in upload order.")
+    st.subheader("4）多图全景拼接与融合对比")
+    st.caption("请上传同一场景中存在重叠区域的多张图像，系统会按照上传顺序进行拼接。")
 
     files = st.file_uploader(
-        "Upload multiple images (at least 2)",
+        "上传多张图像（至少 2 张）",
         type=["png", "jpg", "jpeg", "bmp", "tif", "tiff"],
         accept_multiple_files=True,
         key="mod_pano_files",
@@ -619,12 +644,12 @@ def panorama_module() -> None:
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        nfeatures = st.slider("nfeatures", 300, 6000, 2000, 100, key="mod_pano_nfeatures")
+        nfeatures = st.slider("最大特征点数", 300, 6000, 2000, 100, key="mod_pano_nfeatures")
     with c2:
-        ratio = st.slider("Lowe Ratio", 0.50, 0.95, 0.75, 0.01, key="mod_pano_ratio")
+        ratio = st.slider("洛氏比值阈值", 0.50, 0.95, 0.75, 0.01, key="mod_pano_ratio")
     with c3:
         ransac_thresh = st.slider(
-            "RANSAC Reproj Threshold",
+            "随机采样一致性重投影阈值",
             1.0,
             10.0,
             4.0,
@@ -632,23 +657,23 @@ def panorama_module() -> None:
             key="mod_pano_ransac",
         )
     with c4:
-        min_matches = st.slider("Minimum Matches", 4, 60, 10, 1, key="mod_pano_minmatches")
+        min_matches = st.slider("最少匹配点数", 4, 60, 10, 1, key="mod_pano_minmatches")
 
-    matcher_name = st.selectbox("Matcher", ["FLANN", "BFMatcher"], key="mod_pano_matcher")
+    matcher_name = st.selectbox("匹配器", ["快速近似最近邻匹配器", "暴力匹配器"], key="mod_pano_matcher")
 
     if not files or len(files) < 2:
-        st.info("Please upload at least two images.")
+        st.info("请至少上传两张图像。")
         return
 
     bytes_tuple = tuple(f.getvalue() for f in files)
-    with st.spinner("Running multi-image SIFT matching, RANSAC, and panorama blending..."):
+    with st.spinner("正在运行多图尺度不变特征变换匹配、随机采样一致性和全景融合..."):
         result = cached_panorama_pipeline(
             bytes_tuple,
             nfeatures=nfeatures,
             ratio=ratio,
             ransac_thresh=ransac_thresh,
             min_matches=min_matches,
-            use_flann=(matcher_name == "FLANN"),
+            use_flann=(matcher_name == "快速近似最近邻匹配器"),
         )
 
     if result.get("error"):
@@ -656,52 +681,52 @@ def panorama_module() -> None:
         return
 
     if result.get("pair_stats"):
-        st.markdown('<div class="cv-card">Adjacent Pair Matching Stats</div>', unsafe_allow_html=True)
+        st.markdown('<div class="cv-card">相邻图像对匹配统计</div>', unsafe_allow_html=True)
         st.table(result["pair_stats"])
 
     left, right = st.columns(2)
     with left:
         st.image(
             bgr_to_rgb(result["overlay"]),
-            caption="Direct Overlay / No Blending (seams visible)",
+            caption="直接覆盖 / 不融合（接缝较明显）",
         )
     with right:
         st.image(
             bgr_to_rgb(result["feather"]),
-            caption="Linear Blending / Feathering (smooth transition)",
+            caption="线性融合 / 羽化融合（过渡更平滑）",
         )
 
 
 def main() -> None:
     inject_style()
-    st.title("Advanced Interactive Image Processing and Multi-View Geometry Demo")
+    st.title("高级交互式图像处理与多视图几何演示平台")
     st.markdown(
         """
-        This app demonstrates a full CV workflow: edge detection, local features,
-        geometric matching, and panorama stitching.
-        Use the sidebar to switch modules. Heavy operations are cached for speed.
+        本网站演示完整的计算机视觉流程：边缘检测、局部特征检测、
+        几何匹配和全景图拼接。
+        可以通过左侧边栏切换功能模块；耗时计算会自动缓存以提升交互速度。
         """
     )
 
     with st.sidebar:
-        st.header("Navigation")
+        st.header("功能导航")
         module = st.radio(
-            "Select Module",
+            "选择功能模块",
             [
-                "Canny + NMS",
-                "Harris vs SIFT",
-                "Matching + RANSAC",
-                "Panorama + Blending",
+                "坎尼边缘检测 + 非极大值抑制",
+                "哈里斯与尺度不变特征变换特征检测",
+                "图像匹配 + 随机采样一致性",
+                "全景拼接 + 图像融合",
             ],
         )
         st.markdown("---")
-        st.caption("Tip: rerun with new parameters and leverage cached computations.")
+        st.caption("提示：调整参数后会重新运行，已缓存的计算会被自动复用。")
 
-    if module == "Canny + NMS":
+    if module == "坎尼边缘检测 + 非极大值抑制":
         canny_module()
-    elif module == "Harris vs SIFT":
+    elif module == "哈里斯与尺度不变特征变换特征检测":
         feature_module()
-    elif module == "Matching + RANSAC":
+    elif module == "图像匹配 + 随机采样一致性":
         matching_module()
     else:
         panorama_module()
